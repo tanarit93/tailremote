@@ -54,6 +54,14 @@ inline bool shouldFallbackFromSecureTimeout(bool receivedFirstFrame, bool graceE
     return !receivedFirstFrame && graceExpired && threadVerifiedOnSecureDesktop;
 }
 
+// A duplication on the secure desktop can go silent without reporting ACCESS_LOST
+// (lock screen -> credential prompt). A fresh duplication always delivers the
+// current image first, so re-create it once the stream has been quiet this long.
+inline bool shouldRefreshStaleSecureDuplication(bool receivedFirstFrame, bool isSecure,
+                                                uint64_t nowMs, uint64_t staleDeadline) {
+    return receivedFirstFrame && isSecure && staleDeadline != 0 && nowMs >= staleDeadline;
+}
+
 inline bool shouldRecreateForFallbackAdapter(bool isSecure, bool hasOutputOnCurrentAdapter,
                                              bool hasOutputOnOtherAdapter,
                                              bool alreadyUsingFallbackAdapter) {

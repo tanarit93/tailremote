@@ -90,6 +90,7 @@ private:
     bool usingFallbackAdapter_ = false;
     bool gdiSecureFallback_ = false;
     ULONGLONG secureDupDeadline_{};
+    ULONGLONG secureStaleDeadline_{};
     ULONGLONG nextGdiCaptureAt_{};
     bool hdr_ = false;
     float sdrWhiteScale_ = 1.0f;

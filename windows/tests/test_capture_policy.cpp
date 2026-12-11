@@ -53,6 +53,16 @@ static void testDeadlineSurvivesRetries() {
     CHECK(startDeadlineOnce(d1, 4000, kSecureDesktopGraceMs) == 3000);
 }
 
+static void testStaleSecureDuplicationRefresh() {
+    CHECK(shouldRefreshStaleSecureDuplication(true, true, 3000, 3000));
+    CHECK(!shouldRefreshStaleSecureDuplication(true, true, 2999, 3000));
+    CHECK(!shouldRefreshStaleSecureDuplication(true, true, 3000, 0));
+    // Never on the normal desktop, where a quiet stream just means a static screen.
+    CHECK(!shouldRefreshStaleSecureDuplication(true, false, 9000, 3000));
+    // Before the first frame the existing grace/GDI fallback path owns recovery.
+    CHECK(!shouldRefreshStaleSecureDuplication(false, true, 9000, 3000));
+}
+
 static void testSecureGdiFallbackSecurityBoundaryAndGrace() {
     // Security gate: MUST NOT activate unless thread desktop attachment to secure desktop is verified.
     CHECK(!shouldActivateSecureGdiFallback(DuplicationErrorKind::Permanent, false, false));
@@ -90,6 +100,7 @@ int main() {
     testClassifyDuplicationError();
     testDuplicateOutput1AndRefreshPolicy();
     testDeadlineSurvivesRetries();
+    testStaleSecureDuplicationRefresh();
     testSecureGdiFallbackSecurityBoundaryAndGrace();
     testFirstFrameStarvationTimeoutPolicy();
     testFallbackAdapterSingleShotGuard();

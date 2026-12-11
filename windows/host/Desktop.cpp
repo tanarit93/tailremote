@@ -1052,6 +1052,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         }
         if (!isSecureDesktopActive()) {
             secureDupDeadline_ = 0;
+            secureStaleDeadline_ = 0;
             if (usingFallbackAdapter_) {
                 return CaptureResult::Recreate;
             }
@@ -1202,6 +1203,16 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
             }
             return CaptureResult::Timeout;
         }
+        if (monitorCapture_ && received_ && isSecureDesktopActive()) {
+            const ULONGLONG now = GetTickCount64();
+            secureStaleDeadline_ = startDeadlineOnce(secureStaleDeadline_, now, kSecureDesktopGraceMs);
+            if (shouldRefreshStaleSecureDuplication(received_, true, now, secureStaleDeadline_)) {
+                secureStaleDeadline_ = 0;
+                secureDupDeadline_ = 0;
+                resetCachedCaptureState();
+                return CaptureResult::Timeout;
+            }
+        }
         if (showCursor != lastShowCursor_ && lastFrame_) {
             lastShowCursor_ = showCursor;
             if (!convert(showCursor ? compositeCursor(lastFrame_.Get()) : lastFrame_.Get(), err))
@@ -1284,6 +1295,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         return CaptureResult::Error;
     received_ = true;
     secureDupDeadline_ = 0;
+    secureStaleDeadline_ = 0;
     return CaptureResult::Frame;
 }
 ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
