@@ -1032,6 +1032,12 @@ ID3D11Texture2D* Desktop::compositeCursor(ID3D11Texture2D* texture) {
 
 CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::string* err) {
     cursorShape_ = querySystemCursorShape();
+    // The duplication path only refreshes cursorEmbedded_ on pointer updates, so it can stay
+    // true after the system cursor is hidden and the viewer then hides its own cursor too.
+    if (cursorEmbedded_) {
+        CURSORINFO ci{sizeof(ci)};
+        if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING)) cursorEmbedded_ = false;
+    }
     if (monitorCapture_) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextHdrCheckAt_) {
