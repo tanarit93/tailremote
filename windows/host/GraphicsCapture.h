@@ -11,6 +11,7 @@
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <atomic>
 #include <cstring>
+#include <thread>
 
 namespace tv {
 class GraphicsCapture {
@@ -64,6 +65,12 @@ class GraphicsCapture {
     EventRegistrationToken frameArrivedToken_{};
     bool hasToken_ = false;
     bool cursorEnabled_ = false;
+    // WGC leaves a CoreMessaging window on the thread that creates the session, and a
+    // thread that owns a window cannot SetThreadDesktop() to the secure desktop
+    // (ERROR_BUSY). Keep that window on a thread of our own, not the capture thread.
+    std::thread owner_;
+    HANDLE stopEvent_ = nullptr;
+    bool initOk_ = false;
 
     static void closeClosable(IUnknown* obj) noexcept {
         if (!obj) return;
@@ -213,7 +220,28 @@ public:
                                                    std::string* err = nullptr, bool* unsupportedOut = nullptr,
                                                    bool hdr = false) {
         std::unique_ptr<GraphicsCapture> cap(new GraphicsCapture());
-        if (!cap->init(monitor, device, window, showCursor, requireBorderless, err, unsupportedOut, hdr)) return nullptr;
+        cap->stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!cap->stopEvent_ || !ready) {
+            if (ready) CloseHandle(ready);
+            if (err) *err = "WGC CreateEventW failed";
+            return nullptr;
+        }
+        // The by-reference captures are only touched before `ready` is signalled.
+        cap->owner_ = std::thread([&, self = cap.get(), ready] {
+            const HRESULT ro = RoInitialize(RO_INIT_MULTITHREADED);
+            self->initOk_ = self->init(monitor, device, window, showCursor, requireBorderless, err, unsupportedOut, hdr);
+            const bool ok = self->initOk_;
+            SetEvent(ready);
+            if (ok) {
+                WaitForSingleObject(self->stopEvent_, INFINITE);
+                self->cleanup();
+            }
+            if (SUCCEEDED(ro)) RoUninitialize();
+        });
+        WaitForSingleObject(ready, INFINITE);
+        CloseHandle(ready);
+        if (!cap->initOk_) return nullptr;
         return cap;
     }
 
@@ -305,7 +333,10 @@ public:
     }
 
     ~GraphicsCapture() {
+        if (stopEvent_) SetEvent(stopEvent_);
+        if (owner_.joinable()) owner_.join();
         cleanup();
+        if (stopEvent_) CloseHandle(stopEvent_);
     }
 };
 } // namespace tv

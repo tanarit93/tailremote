@@ -329,6 +329,24 @@ bool switchToInputDesktop() {
     return syncThreadInputDesktop();
 }
 
+// SetThreadDesktop() fails with ERROR_BUSY while the thread owns a window; name the
+// culprits in the session error so the failure can be diagnosed from /api/status.
+void appendThreadWindowClasses(std::string* err) {
+    if (!err) return;
+    const DWORD tid = GetCurrentThreadId();
+    std::string names;
+    for (HWND parent : {HWND(nullptr), HWND_MESSAGE}) {
+        for (HWND h = nullptr; (h = FindWindowExW(parent, h, nullptr, nullptr)) != nullptr;) {
+            if (GetWindowThreadProcessId(h, nullptr) != tid) continue;
+            char cls[64]{};
+            GetClassNameA(h, cls, sizeof(cls));
+            names += names.empty() ? "" : ",";
+            names += cls;
+        }
+    }
+    *err += " [thread windows: " + (names.empty() ? std::string("none") : names) + "]";
+}
+
 bool isSecureDesktopActive() {
     HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!input) return false;
@@ -907,6 +925,7 @@ bool Desktop::tryEnableSecureGdiFallback(bool allowed, const DesktopSyncState& s
     }
     if (!sync.attachedToInput && sync.lastError != ERROR_SUCCESS) {
         setHrError(HRESULT_FROM_WIN32(sync.lastError), "Switch to secure desktop", err);
+        appendThreadWindowClasses(err);
     } else {
         setHrError(fallbackHr, fallbackOp, err);
     }
@@ -918,6 +937,7 @@ CaptureResult Desktop::captureSecureGdi(unsigned timeout, bool showCursor, std::
     if (!sync.attachedToInput) {
         const DWORD winErr = sync.lastError != ERROR_SUCCESS ? sync.lastError : ERROR_ACCESS_DENIED;
         setHrError(HRESULT_FROM_WIN32(winErr), "Switch to secure desktop", err);
+        appendThreadWindowClasses(err);
         return CaptureResult::Error;
     }
     if (!sync.isSecure) {
