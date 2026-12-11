@@ -294,7 +294,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     // Read once at startup: restart the host after editing "allowedPeers".
     peer_allowlist::List allowedPeers;
     if (!test) {
-        if (auto v = settings::read()["allowedPeers"]; !v.isNull()) {
+        // Keep the document alive: JsonVal only points into it.
+        const auto settingsDoc = settings::read();
+        if (auto v = settingsDoc["allowedPeers"]; !v.isNull()) {
             allowedPeers.emplace();
             v.forEachArray([&](JsonVal item) {
                 if (item.isString()) allowedPeers->push_back(item.str());
