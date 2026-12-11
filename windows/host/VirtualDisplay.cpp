@@ -349,7 +349,7 @@ bool installRootMttVddDevice(const std::wstring& infPath) {
 DriverSpec resolveDriverSpec() {
     auto spec = pinnedSpec();
     std::string body;
-    if (httpGetString(updater::kManifestUrl, body, 3000)) {
+    if (*updater::kManifestUrl && httpGetString(updater::kManifestUrl, body, 3000)) {
         auto doc = JsonDoc::parse(body);
         const auto key = driverPlatformKey();
         if (auto d = doc["drivers"][key]; d.isObject()) {

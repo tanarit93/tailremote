@@ -7,7 +7,9 @@
 
 namespace tv::updater {
 
-inline constexpr const wchar_t* kManifestUrl = L"https://updates.tailremote.com/latest.json";
+// Fork build: no release channel of its own, so self-update is off. An empty URL makes
+// checkForUpdates report "up to date" and keeps the pinned virtual display driver spec.
+inline constexpr const wchar_t* kManifestUrl = L"";
 
 struct UpdateInfo {
     std::string version;
