@@ -172,6 +172,10 @@ if(TAILREMOTE_BUILD_TESTS)
   add_executable(test_hdr_tonemap tests/test_hdr_tonemap.cpp)
   add_test(NAME test_hdr_tonemap COMMAND test_hdr_tonemap)
 
+  add_executable(test_peer_allowlist tests/test_peer_allowlist.cpp)
+  target_include_directories(test_peer_allowlist PRIVATE host)
+  add_test(NAME test_peer_allowlist COMMAND test_peer_allowlist)
+
   add_executable(test_transfer_path tests/test_transfer_path.cpp)
   target_include_directories(test_transfer_path PRIVATE host)
   add_test(NAME test_transfer_path COMMAND test_transfer_path)

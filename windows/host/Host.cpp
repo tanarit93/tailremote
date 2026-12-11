@@ -1,6 +1,8 @@
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
+#include "PeerAllowlist.h"
+#include "SettingsStore.h"
 #include "DisplayModes.h"
 #include "Service.h"
 #include "VirtualDisplay.h"
@@ -289,6 +291,16 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     using Clock = std::chrono::steady_clock;
     std::optional<Clock::time_point> idleSince;
     bool restorePending=physicalModes;
+    // Read once at startup: restart the host after editing "allowedPeers".
+    peer_allowlist::List allowedPeers;
+    if (!test) {
+        if (auto v = settings::read()["allowedPeers"]; !v.isNull()) {
+            allowedPeers.emplace();
+            v.forEachArray([&](JsonVal item) {
+                if (item.isString()) allowedPeers->push_back(item.str());
+            });
+        }
+    }
     const std::function<bool(const Req&)> local = [&](const Req& r){ return r.get_header_value("Host") == localHost && !r.has_header("X-Forwarded-For"); };
     server.set_pre_routing_handler([&](const Req& r, Res& res) {
         bool hostLocal = local(r);
@@ -306,7 +318,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                             allowed = true;
                         } else {
                             for (const auto& p : net.peers)
-                                if (std::find(p.ips.begin(), p.ips.end(), ip) != p.ips.end()) {allowed = true; break;}
+                                if (std::find(p.ips.begin(), p.ips.end(), ip) != p.ips.end()) {
+                                    allowed = peer_allowlist::allows(allowedPeers, p.dns);
+                                    break;
+                                }
                         }
                     }
                 }
