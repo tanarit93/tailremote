@@ -67,6 +67,7 @@
 | คุมหน้าต่างบางบานไม่ได้ (Task Manager) | host รันสิทธิ์ user ติด UIPI ต้องรันผ่าน service | `Service.cpp` |
 | cursor หายบน viewer หลังออกเกม | `cursorEmbedded_` ค้าง | `Desktop.cpp` (`captureFrame`), `web/session.js` |
 | `Windows clipboard is busy.` | เปิด clipboard ไม่ได้ (retry 6×10ms) หรือ browser ยังไม่ allow clipboard | `Transfer.cpp`, `web/transfer.js` |
+| host กิน CPU สูง / encoder เป็น `h264_mf_software` | hardware encoder เปิดไม่ได้หรือล้มกลางทางแล้วถูกขึ้นบัญชี `failed` | `EncoderSelection.cpp` (`selectEncoder`), `Encoder.cpp`, `RtcMedia.cpp` |
 | มือถือแตะช่องข้อความแล้ว keyboard ไม่ขึ้น | ตามออกแบบ ต้องกดปุ่ม Keys | `web/mobile-ui.js` |
 | เข้า URL ไม่ได้จากเครื่อง viewer | เครื่องนั้นปิด Tailscale DNS (MagicDNS) | ไม่ใช่โค้ด |
 
@@ -93,7 +94,10 @@
   - *หน้าต่างบน capture thread:* `SetThreadDesktop` ล้มด้วย `ERROR_BUSY` (0x800700aa) ถ้า thread มีหน้าต่าง WGC in-process ทิ้งหน้าต่าง `UserAdapterWindowClass` ไว้บน thread ที่สร้าง session จึงต้องสร้างบน thread ของ `GraphicsCapture` เอง (`3e9ccb9`) ห้ามเรียก API ที่สร้างหน้าต่างบน capture thread
   - *JsonVal ชี้เข้า JsonDoc:* `settings::read()["key"]` บน temporary เป็น use-after-free ต้องเก็บ document ไว้ในตัวแปรก่อน (`fd21055`)
   - *CRLF:* working copy เป็น CRLF สคริปต์ที่แก้ไฟล์ด้วย string match ต้องใช้ `\r\n`
-  - *Windows 10:* WGC borderless ใช้ไม่ได้ เครื่องนี้ตกไป DXGI duplication เสมอ encoder เป็น `h264_mf_software`
+  - *Windows 10:* WGC borderless ใช้ไม่ได้ เครื่องนี้ตกไป DXGI duplication เสมอ
+  - *Encoder:* `h264_mf` = hardware (Intel Quick Sync), `h264_mf_software` = CPU ถ้าเจอ software ให้ดู `lastSessionError` และรัน `tailremote-probe.exe --all-gpus` (artifact `windows-x64-diagnostic-probe`) ถ้า probe ขึ้น `No Media Foundation encoder available` แปลว่า driver ไม่ได้ลงทะเบียน encoder ต้องลง driver Intel ใหม่จากตัวติดตั้งเต็ม
+  - *Intel Quick Sync กับ bitrate:* MFT ของ Intel ค้างหรือคืน `MF_E_NOTACCEPTING` (0xC00D36B5) หลังเปลี่ยน bitrate ผ่าน CodecAPI กลาง stream ห้ามเรียก `applyBitrate` หลังเริ่ม stream กับ encoder นี้ ให้เปิด encoder ใหม่แทน (`6e52290`, `shouldReopenEncoderForBitrate`) ทดสอบซ้ำด้วย `tailremote-probe.exe --stress [scenario]`
+  - *Hardware MFT เป็น async:* การรอ event ต้องมี deadline (`nextEvent` ใน `Encoder.cpp`) ไม่งั้น capture thread ค้างเงียบ
   - *watchdog `87d55e9`:* สร้าง duplication ใหม่เมื่อเงียบ 2 วินาทีบน secure desktop ไม่ใช่ตัวแก้อาการภาพค้าง ยังไม่เคยเห็นว่ามันทำงานจริง
 - **Critical Invariants:**
   - self IP และ loopback ผ่าน allowlist เสมอ ห้ามตัดการตรวจ peer, Origin, Funnel
