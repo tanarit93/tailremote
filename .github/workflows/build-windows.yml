@@ -96,6 +96,19 @@ jobs:
           python tests/windows/test_http_contract.py --host "$httpHost"
           if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
 
+      - name: Build encoder diagnostic probe
+        shell: pwsh
+        run: |
+          cmake --build "${{ steps.build.outputs.build_dir }}" --config Release --target tailremote-probe
+          if ($LASTEXITCODE -ne 0) { throw 'tailremote-probe build failed' }
+
+      - name: Upload encoder diagnostic probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-diagnostic-probe
+          path: ${{ steps.build.outputs.out_dir }}/tailremote-probe.exe
+          if-no-files-found: error
+
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
         run: |
