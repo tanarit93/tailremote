@@ -12,6 +12,70 @@ int main(int argc, char** argv) {
     HRESULT hrInit = RoInitialize(RO_INIT_MULTITHREADED);
     struct RoGuard { bool ok; ~RoGuard() { if (ok) RoUninitialize(); } } roGuard{SUCCEEDED(hrInit)};
     const bool allGpus = argc >= 2 && std::string_view(argv[1]) == "--all-gpus";
+    // --stress: replay the live pipeline's call pattern (bitrate changes, uneven
+    // still-frame gaps, forced keyframes) against each hardware H.264 encoder.
+    if (argc >= 2 && std::string_view(argv[1]) == "--stress") {
+        tv::ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return 1;
+        struct Step { int gapMs; bool key; int bitrate; bool sleep; };
+        struct Scenario { const char* name; Step (*step)(int); };
+        static const int kGaps[8] = {35, 50, 70, 95, 120, 150, 250, 250};
+        const Scenario scenarios[] = {
+            {"steady",          [](int n) { return Step{33, n == 0, 0, true}; }},
+            {"burst",           [](int n) { return Step{33, n == 0, 0, false}; }},
+            {"setBitrate",      [](int n) { return Step{33, n == 0, (n & 1) ? 3000000 : 2000000, true}; }},
+            {"gaps",            [](int n) { return Step{kGaps[n & 7], n == 0, 0, true}; }},
+            {"gaps-nosleep",    [](int n) { return Step{kGaps[n & 7], n == 0, 0, false}; }},
+            {"keyframes",       [](int n) { return Step{33, n % 5 == 0, 0, true}; }},
+            {"live-mix",        [](int n) { return Step{(n / 20) & 1 ? kGaps[n & 7] : 33, n % 40 == 0,
+                                                        n % 15 == 0 ? 1500000 + (n % 4) * 400000 : 0, true}; }},
+        };
+        int failures = 0;
+        for (UINT i = 0;; ++i) {
+            tv::ComPtr<IDXGIAdapter1> adapter;
+            if (factory->EnumAdapters1(i, &adapter) != S_OK) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            adapter->GetDesc1(&desc);
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+            tv::ComPtr<ID3D11Device> dev;
+            if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                         D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
+                                         D3D11_SDK_VERSION, &dev, nullptr, nullptr))) continue;
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = 1024; td.Height = 768; td.MipLevels = 1; td.ArraySize = 1;
+            td.Format = DXGI_FORMAT_NV12; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT;
+            tv::ComPtr<ID3D11Texture2D> tex;
+            if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex))) continue;
+            for (const auto& sc : scenarios) {
+                tv::Encoder enc;
+                std::string err;
+                if (!enc.open(dev.Get(), "h264_mf", 1024, 768, 30, 2000000, nullptr, &err)) {
+                    std::printf("GPU%u %-13s open failed: %s\n", i, sc.name, err.c_str());
+                    break;
+                }
+                int packets = 0, failedAt = -1;
+                int64_t ptsMs = 0;
+                for (int n = 0; n < 120; ++n) {
+                    const Step st = sc.step(n);
+                    if (n) ptsMs += st.gapMs;
+                    if (n && st.sleep) std::this_thread::sleep_for(std::chrono::milliseconds(st.gapMs));
+                    if (st.bitrate) enc.setBitrate(st.bitrate);
+                    if (!enc.encode(tex.Get(), ptsMs * 90, st.key, [&](const tv::EncodedPacket&) { packets++; }, &err)) {
+                        failedAt = n;
+                        break;
+                    }
+                }
+                if (failedAt >= 0) {
+                    ++failures;
+                    std::printf("GPU%u %-13s FAIL at frame %d packets=%d: %s\n", i, sc.name, failedAt, packets, err.c_str());
+                } else {
+                    std::printf("GPU%u %-13s ok packets=%d\n", i, sc.name, packets);
+                }
+                std::fflush(stdout);
+            }
+        }
+        return failures ? 2 : 0;
+    }
     if (allGpus) {
         tv::ComPtr<IDXGIFactory1> factory;
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return 1;
