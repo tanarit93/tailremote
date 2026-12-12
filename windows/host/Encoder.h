@@ -34,6 +34,8 @@ public:
     using Packet = std::function<void(const EncodedPacket&)>;
     bool encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Packet& callback, std::string* err = nullptr);
     void setBitrate(int bitrate);
+    // False when a mid-stream rate change must be done by re-opening the encoder.
+    bool supportsDynamicBitrate() const { return dynamicBitrate_; }
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
@@ -58,6 +60,8 @@ private:
     PtsEntry ptsRing_[64]{};
     size_t ptsWrite_ = 0;
     std::string friendlyName_;
+    bool streaming_ = false;
+    bool dynamicBitrate_ = true;
     DWORD inStreamId_ = 0;
     DWORD outStreamId_ = 0;
     DWORD outBufferSize_ = 0;

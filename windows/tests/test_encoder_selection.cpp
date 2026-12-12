@@ -133,7 +133,17 @@ static void testH264ProfileFromLevelId() {
     CHECK(h264ProfileFromLevelId("xx0032") == H264Profile::Baseline);
 }
 
+static void testReopenEncoderForBitrate() {
+    CHECK(shouldReopenEncoderForBitrate(2000000, 2500000, 3000));
+    CHECK(shouldReopenEncoderForBitrate(2000000, 1500000, 9000));
+    // Small drifts and rapid flapping must not cause re-open hitches.
+    CHECK(!shouldReopenEncoderForBitrate(2000000, 2499999, 9000));
+    CHECK(!shouldReopenEncoderForBitrate(2000000, 4000000, 2999));
+    CHECK(!shouldReopenEncoderForBitrate(0, 4000000, 9000));
+}
+
 int main() {
+    testReopenEncoderForBitrate();
     testCaptureGpuOneFrameBufferingStaysOnCaptureGpu();
     testHighRefreshRateOneFrameBuffering();
     testFallbackTriggeredWhenCaptureGpuMissingOrUnhealthy();

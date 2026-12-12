@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
             tv::ComPtr<ID3D11Texture2D> tex;
             if (FAILED(dev->CreateTexture2D(&td, nullptr, &tex))) continue;
             for (const auto& sc : scenarios) {
+                if (argc >= 3 && std::string_view(argv[2]) != sc.name) continue;
                 tv::Encoder enc;
                 std::string err;
                 if (!enc.open(dev.Get(), "h264_mf", 1024, 768, 30, 2000000, nullptr, &err)) {

@@ -29,6 +29,15 @@ inline H264Profile h264ProfileFromLevelId(std::string_view profileLevelId) {
     return H264Profile::Baseline;
 }
 
+// For encoders that cannot change rate mid-stream: re-open (a visible hitch plus a
+// keyframe) only for a change of 25% or more, and at most once every 3 seconds.
+inline bool shouldReopenEncoderForBitrate(int appliedBitrate, int targetBitrate, long long msSinceOpen) {
+    if (appliedBitrate <= 0 || targetBitrate <= 0 || msSinceOpen < 3000) return false;
+    const long long diff = targetBitrate > appliedBitrate ? targetBitrate - appliedBitrate
+                                                         : appliedBitrate - targetBitrate;
+    return diff * 4 >= appliedBitrate;
+}
+
 struct EncoderMetrics {
     double latencyP95Ms = 0.0;
     double avgFrameMs = 0.0;

@@ -111,6 +111,8 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     lastMfTime_ = 0;
     hasLastPts_ = false;
     pendingNeedInput_ = false;
+    streaming_ = false;
+    dynamicBitrate_ = true;
     for (auto& e : ptsRing_) e.valid = false;
     ptsWrite_ = 0;
 
@@ -192,6 +194,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
             if (!requireHr(mftAttrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE), "Unlock async MFT", err)) return false;
             if (!requireHr(mft_.As(&events_), "Query IMFMediaEventGenerator", err)) return false;
             async_ = true;
+            dynamicBitrate_ = friendlyName_.find("Intel") == std::string::npos;
         }
     }
 
@@ -316,8 +319,26 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     return requireHr(mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "Start of stream", err);
 }
 
+// Async MFT events with a deadline: a stalled encoder must fail over, not hang capture.
+static HRESULT nextEvent(IMFMediaEventGenerator* events, IMFMediaEvent** evt, MediaEventType* type) {
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    for (;;) {
+        const HRESULT hr = events->GetEvent(MF_EVENT_FLAG_NO_WAIT, evt);
+        if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+            if (GetTickCount64() >= deadline) return MF_E_NO_EVENTS_AVAILABLE;
+            Sleep(1);
+            continue;
+        }
+        if (FAILED(hr)) return hr;
+        return (*evt)->GetType(type);
+    }
+}
+
 void Encoder::applyBitrate(int bitrate) {
     if (!codecApi_ || bitrate <= 0) return;
+    // Intel's Quick Sync MFT stalls (ProcessInput blocks or returns MF_E_NOTACCEPTING)
+    // after a rate change once streaming; the caller re-opens the encoder instead.
+    if (streaming_ && !dynamicBitrate_) return;
     appliedBitrate_ = bitrate;
     setU32(codecApi_.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(bitrate));
     if (!vbrRateControl_) {
@@ -478,9 +499,8 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
     if (async_) {
         while (!pendingNeedInput_) {
             ComPtr<IMFMediaEvent> evt;
-            if (!requireHr(events_->GetEvent(0, &evt), "GetEvent (wait input)", err)) return false;
             MediaEventType type = MEUnknown;
-            if (!requireHr(evt->GetType(&type), "GetEvent type", err)) return false;
+            if (!requireHr(nextEvent(events_.Get(), &evt, &type), "GetEvent (wait input)", err)) return false;
             if (type == METransformNeedInput) {
                 pendingNeedInput_ = true;
             } else if (type == METransformHaveOutput) {
@@ -494,13 +514,13 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Pack
         pendingNeedInput_ = false;
         if (key) setU32(codecApi_.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
         if (!requireHr(mft_->ProcessInput(inStreamId_, sample.Get(), 0), "ProcessInput (async)", err)) return false;
+        streaming_ = true;
 
         // Wait until either output is ready or MFT asks for the next input (initial priming).
         for (;;) {
             ComPtr<IMFMediaEvent> evt;
-            if (!requireHr(events_->GetEvent(0, &evt), "GetEvent (wait output)", err)) return false;
             MediaEventType type = MEUnknown;
-            if (!requireHr(evt->GetType(&type), "GetEvent type", err)) return false;
+            if (!requireHr(nextEvent(events_.Get(), &evt, &type), "GetEvent (wait output)", err)) return false;
             if (type == METransformHaveOutput) {
                 if (!drainOutput(callback, err)) return false;
                 break;

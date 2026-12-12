@@ -147,6 +147,7 @@ VideoPipeline::VideoPipeline(Display display,
                     bool valid = false;
                     int settleRemaining = 0;
                     auto lastSent = std::chrono::steady_clock::time_point{};
+                    auto encoderOpenedAt = std::chrono::steady_clock::time_point{};
                     auto next = std::chrono::steady_clock::now();
                     auto stillInterval = [&]() -> std::chrono::milliseconds {
                         static constexpr int kSettleIntervalsMs[6] = {35, 50, 70, 95, 120, 150};
@@ -224,6 +225,11 @@ VideoPipeline::VideoPipeline(Display display,
                             auto encStart = std::chrono::steady_clock::now();
                             std::string encErr;
                             bool encOk = true;
+                            if (encoder && appliedBitrate != rate && !encoder->supportsDynamicBitrate() &&
+                                shouldReopenEncoderForBitrate(appliedBitrate, rate,
+                                    std::chrono::duration_cast<std::chrono::milliseconds>(now - encoderOpenedAt).count())) {
+                                encoder.reset();
+                            }
                             if (!encoder) {
                                 encoder = selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
                                                         fps, rate, implementation, failed, &encErr, h264Profile);
@@ -232,6 +238,7 @@ VideoPipeline::VideoPipeline(Display display,
                                 } else {
                                     openedFps = fps;
                                     appliedBitrate = rate;
+                                    encoderOpenedAt = now;
                                     key = true;
                                     std::lock_guard lock(stats->mutex);
                                     stats->backend = implementation;
@@ -240,7 +247,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     stats->targetBitrate = rate;
                                     stats->error.clear();
                                 }
-                            } else if (appliedBitrate != rate) {
+                            } else if (appliedBitrate != rate && encoder->supportsDynamicBitrate()) {
                                 encoder->setBitrate(rate);
                                 appliedBitrate = rate;
                                 std::lock_guard lock(stats->mutex);
